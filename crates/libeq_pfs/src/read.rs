@@ -8,7 +8,13 @@ use crate::error::Error;
 use crate::parser::{Block, BlockHeader, Directory, Footer, Header, IndexEntry};
 use crate::write::PfsWriter;
 
-const MAX_ENTRY_COUNT: u32 = 100_000; // 100k files
+pub(crate) const MAX_ENTRY_COUNT: u32 = 100_000; // 100k files
+
+/// The largest file [`PfsReader::get`] reads into memory: 512 MiB. The
+/// largest in a stock and an HD-texture install is 23 MB. Deflate can pack a
+/// thousand bytes into one, so without a limit a small damaged archive can
+/// hold gigabytes.
+pub const MAX_FILE_SIZE: u32 = 512 * 1024 * 1024;
 
 /// Information about a file stored in the archive.
 #[derive(Debug, Eq, PartialEq)]
@@ -84,13 +90,14 @@ impl<R: Read + Seek> PfsReader<R> {
     }
 
     /// Get file data from the archive by filename.
+    ///
+    /// A file that declares more than [`MAX_FILE_SIZE`] is an error; read
+    /// one that large through [`PfsReader::get_reader`].
     pub fn get(&mut self, filename: &str) -> Result<Option<Vec<u8>>, Error> {
-        let Some(mut reader) = self.get_reader(filename)? else {
+        let Some(entry) = self.get_index_entry(filename)? else {
             return Ok(None);
         };
-        let mut buf = Vec::new();
-        reader.read_to_end(&mut buf)?;
-        Ok(Some(buf))
+        self.read_entry(&entry).map(Some)
     }
 
     /// Get a reader for a file in the archive by filename.
@@ -138,12 +145,7 @@ impl<R: Read + Seek> PfsReader<R> {
     /// List all files in the archive.
     pub fn filenames(&mut self) -> Result<Vec<String>, Error> {
         let dir = self.directory;
-        let dir_size = dir.uncompressed_size;
-        let blocks = self.iter_blocks(&dir)?;
-        let mut data = Vec::with_capacity(dir_size as usize);
-        let mut reader = PfsFileReader::new(blocks)?;
-        reader.read_to_end(&mut data)?;
-        let mut cursor = Cursor::new(data);
+        let mut cursor = Cursor::new(self.read_entry(&dir)?);
         let directory = Directory::read(&mut cursor)?;
         Ok(directory.filenames)
     }
@@ -295,6 +297,20 @@ impl<R: Read + Seek> PfsReader<R> {
         Ok(Some(*entry))
     }
 
+    /// Read a whole entry into memory. The buffer grows with the data read, so
+    /// a size the archive doesn't hold is never allocated.
+    fn read_entry(&mut self, entry: &IndexEntry) -> Result<Vec<u8>, Error> {
+        if entry.uncompressed_size > MAX_FILE_SIZE {
+            return Err(Error::CorruptArchive(format!(
+                "file declares {} bytes, this exceeds the max of {}",
+                entry.uncompressed_size, MAX_FILE_SIZE
+            )));
+        }
+        let mut data = Vec::new();
+        PfsFileReader::new(self.iter_blocks(entry)?)?.read_to_end(&mut data)?;
+        Ok(data)
+    }
+
     fn iter_block_headers(&mut self, entry: &IndexEntry) -> Result<BlockHeaderIter<'_, R>, Error> {
         self.reader
             .seek(SeekFrom::Start(entry.data_offset as u64))?;
@@ -405,22 +421,34 @@ impl<I: Iterator<Item = Result<Block, Error>>> PfsFileReader<I> {
 
 impl<I: Iterator<Item = Result<Block, Error>>> Read for PfsFileReader<I> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.curr.read(buf)?;
-        if n > 0 {
-            return Ok(n);
-        }
-
-        if let Some(block) = self.blocks.next() {
-            self.curr = decompress_block(&block?)?;
-            self.read(buf)
-        } else {
-            Ok(0)
+        loop {
+            let n = self.curr.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            // Blocks may be empty, so keep going until one has data.
+            match self.blocks.next() {
+                Some(block) => self.curr = decompress_block(&block?)?,
+                None => return Ok(0),
+            }
         }
     }
 }
 
+/// Inflate a block, which must hold exactly the size its header declares.
+/// The header's own limit then bounds what a block can take.
 fn decompress_block(block: &Block) -> std::io::Result<Cursor<Vec<u8>>> {
-    let mut data = Vec::with_capacity(block.uncompressed_size as usize);
-    ZlibDecoder::new(&block.compressed_data[..]).read_to_end(&mut data)?;
+    let declared = block.uncompressed_size as usize;
+    let mut data = Vec::with_capacity(declared);
+    // One byte past the declared size tells a longer block from a whole one.
+    ZlibDecoder::new(&block.compressed_data[..])
+        .take(declared as u64 + 1)
+        .read_to_end(&mut data)?;
+    if data.len() != declared {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "decompressed block size does not match declared size",
+        ));
+    }
     Ok(Cursor::new(data))
 }
