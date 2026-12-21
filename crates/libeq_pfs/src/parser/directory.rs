@@ -1,6 +1,7 @@
 use std::io::Read;
 
 use crate::error::Error;
+use crate::read::MAX_ENTRY_COUNT;
 
 const MAX_FILENAME_LENGTH: u32 = 1024; // 1KB filename
 
@@ -14,6 +15,12 @@ impl Directory {
         let mut buf = [0u8; 4];
         reader.read_exact(&mut buf)?;
         let file_count = u32::from_le_bytes(buf);
+        if file_count > MAX_ENTRY_COUNT {
+            return Err(Error::CorruptArchive(format!(
+                "directory lists {} files, this exceeds the max of {}",
+                file_count, MAX_ENTRY_COUNT
+            )));
+        }
         let filenames = (0..file_count)
             .map(|_| directory_string(reader))
             .collect::<Result<Vec<_>, Error>>()?;

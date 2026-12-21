@@ -8,6 +8,7 @@ mod write;
 
 pub use error::Error;
 pub use read::FileInfo;
+pub use read::MAX_FILE_SIZE;
 pub use read::PfsFileReader;
 pub use read::PfsInfo;
 pub use read::PfsReader;
