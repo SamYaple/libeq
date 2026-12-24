@@ -1,7 +1,10 @@
 use libeq_wld::parser::{Fragment, FragmentParser, SimpleSpriteDef};
 
 fn words(values: &[u32]) -> Vec<u8> {
-    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
 }
 
 #[test]
@@ -21,20 +24,36 @@ fn animation_document(flags: u32, current: Option<u32>, sleep: Option<u32>) -> V
     let animated = flags & 0x08 != 0;
     let frames = if animated { 2 } else { 1 };
     let mut definition = words(&[0, flags, frames]);
-    if let Some(current) = current { definition.extend_from_slice(&current.to_le_bytes()); }
-    if let Some(sleep) = sleep { definition.extend_from_slice(&sleep.to_le_bytes()); }
+    if let Some(current) = current {
+        definition.extend_from_slice(&current.to_le_bytes());
+    }
+    if let Some(sleep) = sleep {
+        definition.extend_from_slice(&sleep.to_le_bytes());
+    }
     definition.extend_from_slice(&1u32.to_le_bytes());
-    if animated { definition.extend_from_slice(&2u32.to_le_bytes()); }
-    let bitmap = |name: &str| BmInfo {
-        name_reference: StringReference::new(0), entry_count: 0,
-        entries: vec![EncodedFilename { name_length: (name.len() + 1) as u16, file_name: name.into() }],
-    }.to_bytes();
+    if animated {
+        definition.extend_from_slice(&2u32.to_le_bytes());
+    }
+    let bitmap = |name: &str| {
+        BmInfo {
+            name_reference: StringReference::new(0),
+            entry_count: 0,
+            entries: vec![EncodedFilename {
+                name_length: (name.len() + 1) as u16,
+                file_name: name.into(),
+            }],
+        }
+        .to_bytes()
+    };
     let fragments = [
         (0x03, bitmap("FRAME_A.BMP")),
         (0x03, bitmap("FRAME_B.BMP")),
         (0x04, definition),
         (0x05, words(&[0, 3, 0x50])),
-        (0x30, words(&[0, 0, 0x8000_0001, 0, 1.0f32.to_bits(), 1.0f32.to_bits(), 4])),
+        (
+            0x30,
+            words(&[0, 0, 0x8000_0001, 0, 1.0f32.to_bits(), 1.0f32.to_bits(), 4]),
+        ),
     ];
     let mut document = words(&[0x5450_3d02, 0x0001_5500, 5, 0, 0, 1, 0]);
     document.push(0x95); // Encoded null string; all fragment names are absent.
@@ -67,7 +86,13 @@ fn public_texture_metadata_preserves_presence_and_zero_without_defaults() {
         assert_eq!(texture.sleep(), sleep, "flags {flags:#x}");
         let expected = if flags & 0x08 != 0 {
             vec!["frame_a.bmp", "frame_b.bmp"]
-        } else { vec!["frame_a.bmp"] };
-        assert_eq!(texture.iter_sources().collect::<Vec<_>>(), expected, "flags {flags:#x}");
+        } else {
+            vec!["frame_a.bmp"]
+        };
+        assert_eq!(
+            texture.iter_sources().collect::<Vec<_>>(),
+            expected,
+            "flags {flags:#x}"
+        );
     }
 }
