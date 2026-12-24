@@ -53,6 +53,21 @@ pub fn encode_string(decoded_data: &str) -> Vec<u8> {
     apply_key(&windows_string)
 }
 
+/// The text of a field that has a size of its own, without the zeros after it.
+pub fn decode_field(encoded_data: &[u8]) -> String {
+    let mut text = decode_string(encoded_data);
+    text.truncate(text.trim_end_matches('\0').len());
+    text
+}
+
+/// Text for a field of `size` bytes. Zeros fill what it leaves free, and what
+/// doesn't fit is cut off.
+pub fn encode_field(text: &str, size: usize) -> Vec<u8> {
+    let mut field = encode_string(&format!("{text:\0<size$}"));
+    field.truncate(size);
+    field
+}
+
 impl StringHash {
     /// Reads a file's string table. Each string is kept under the byte of the
     /// table it starts at, because that is what a [StringReference] counts.

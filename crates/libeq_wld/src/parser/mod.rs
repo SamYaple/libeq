@@ -583,6 +583,7 @@ impl<'a> FragmentHeader<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::strings::encode_string;
     use super::test_wld::{Coordinates, WldBuilder, one_triangle, palette};
     use super::*;
 
@@ -708,6 +709,29 @@ mod tests {
         let doc = WldDoc::parse(&data).unwrap();
 
         assert_eq!(doc.to_bytes(), padded);
+    }
+
+    #[test]
+    fn names_and_user_data_keep_their_zeros() {
+        // The game's own files end each of them with one zero.
+        for stored in ["FIRE.BMP", "FIRE.BMP\0", "FIRE.BMP\0\0\0\0\0"] {
+            let text = encode_string(stored);
+            let user_data = [&(text.len() as u32).to_le_bytes()[..], &text].concat();
+            let mut wld = WldBuilder::new(WldFormat::OLD_VERSION);
+            // Name 0 and one file
+            let file = [&[0; 8][..], &(text.len() as u16).to_le_bytes(), &text].concat();
+            wld.fragment(BmInfo::TYPE_ID, file);
+            // Name 0, no flags and no regions
+            wld.fragment(Zone::TYPE_ID, [&[0; 12][..], &user_data].concat());
+            // Name 0, no flags and no references
+            wld.fragment(Actor::TYPE_ID, [&[0; 16][..], &user_data].concat());
+            let data = wld.build();
+            let doc = WldDoc::parse(&data).unwrap();
+
+            assert_eq!(doc.to_bytes(), data, "{stored:?}");
+            let zone = doc.fragment_iter::<Zone>().next().unwrap();
+            assert_eq!(zone.user_data, "FIRE.BMP");
+        }
     }
 
     #[test]
