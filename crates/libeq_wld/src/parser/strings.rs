@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::WResult;
+use super::{WResult, padded};
 use encoding_rs::WINDOWS_1252;
 use nom::number::complete::le_i32;
 
@@ -74,14 +74,7 @@ impl StringHash {
 
     pub fn to_bytes(&self) -> Vec<u8> {
         let decoded_string: String = self.0.values().cloned().map(|s| s + "\0").collect();
-        let mut encoded_string = encode_string(&decoded_string);
-        let size = encoded_string.len();
-        // String data must be padded so that it aligns on 4 bytes
-        if !size.is_multiple_of(4) {
-            let padding = 4 - (size % 4);
-            encoded_string.resize(size + padding, 0);
-        }
-        encoded_string
+        padded(encode_string(&decoded_string))
     }
 
     pub fn get(&self, string_reference: StringReference) -> Option<&str> {

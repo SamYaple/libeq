@@ -63,6 +63,12 @@ impl WldFormat {
 /// stops more bytes than this short of a fragment's end has misread it.
 const MAX_PADDING: usize = 3;
 
+/// Pads a fragment or the string table with zeros to a multiple of 4 bytes.
+fn padded(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    bytes
+}
+
 impl WldDoc {
     pub fn parse(input: &[u8]) -> Result<WldDoc, Vec<WldDocError<'_>>> {
         let (i, header) = WldHeader::parse(input).map_err(|e| vec![e.into()])?;
@@ -222,12 +228,7 @@ impl WldDoc {
             self.fragments
                 .iter()
                 .flat_map(|f| {
-                    let mut field_data = f.to_bytes();
-                    let size = field_data.len();
-                    // Field data must be padded so that it aligns on 4 bytes
-                    if (size % 4) > 0 {
-                        field_data.resize(size + (4 - (size % 4)), 0);
-                    }
+                    let field_data = padded(f.to_bytes());
                     FragmentHeader {
                         size: field_data.len() as u32,
                         fragment_type: f.type_id(),
